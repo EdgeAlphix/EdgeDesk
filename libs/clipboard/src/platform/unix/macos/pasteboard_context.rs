@@ -29,6 +29,7 @@ lazy_static::lazy_static! {
 }
 
 pub const TEMP_FILE_PREFIX: &str = ".rustdesk_";
+const RUSTDESK_FILE_URL_OWNER_TYPE: &str = "com.rustdesk.file-url-owner";
 
 #[derive(Default, Debug, Clone, PartialEq)]
 pub(super) struct PasteObserverInfo {
@@ -293,6 +294,10 @@ impl PasteboardContext {
             )]);
             let item = objc2_app_kit::NSPasteboardItem::new();
             item.setDataProvider_forTypes(&ProtocolObject::from_id(provider), &types);
+            item.setString_forType(
+                &NSString::from_str(""),
+                &NSString::from_str(RUSTDESK_FILE_URL_OWNER_TYPE),
+            );
             self.pasteboard.clearContents();
             if !self
                 .pasteboard
@@ -431,30 +436,81 @@ pub fn create_pasteboard_context() -> ResultType<Box<PasteboardContext>> {
     Ok(context)
 }
 
+pub fn has_rustdesk_file_url_owner() -> bool {
+    autoreleasepool(|_| unsafe {
+        let Some(pasteboard): Option<Id<NSPasteboard>> =
+            msg_send_id![NSPasteboard::class(), generalPasteboard]
+        else {
+            return false;
+        };
+        let Some(items) = pasteboard.pasteboardItems() else {
+            return false;
+        };
+        items.iter().any(|item| {
+            item.types()
+                .iter()
+                .any(|ty| ty.to_string() == RUSTDESK_FILE_URL_OWNER_TYPE)
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn test_temp_files_count() {
-        let mut c = super::PasteboardContext::temp_files_count();
+    use super::*;
 
-        let mut created_files = vec![];
-        for _ in 0..10 {
-            let path = format!(
-                "/tmp/{}{}",
-                super::TEMP_FILE_PREFIX,
-                uuid::Uuid::new_v4().to_string()
-            );
-            if std::fs::File::create(&path).is_ok() {
-                created_files.push(path);
-                c += 1;
+    #[test]
+    fn ownership_check_skips_lazy_provider_until_external_read() {
+        struct TempFileGuard(String);
+        impl Drop for TempFileGuard {
+            fn drop(&mut self) {
+                if let Err(e) = std::fs::remove_file(&self.0) {
+                    eprintln!("failed to remove temp file {}: {e}", self.0);
+                }
             }
         }
 
-        assert_eq!(c, super::PasteboardContext::temp_files_count());
+        let pasteboard: Option<Id<NSPasteboard>> =
+            unsafe { msg_send_id![NSPasteboard::class(), generalPasteboard] };
+        let pasteboard = pasteboard.expect("failed to get general pasteboard");
+        let (tx, rx) = channel();
+        let (tx_paste_task, rx_paste_task) = channel();
+        let context = PasteboardContext {
+            pasteboard: pasteboard.clone(),
+            observer: Arc::new(Mutex::new(PasteObserver::new())),
+            tx_handle: Some(ContextInfo {
+                tx,
+                handle: thread::spawn(|| {}),
+            }),
+            tx_remove_file: None,
+            remove_file_handle: None,
+            tx_paste_task,
+            paste_task: Arc::new(Mutex::new(PasteTask::new(rx_paste_task))),
+        };
 
-        // Clean up the created files.
-        for file in created_files {
-            std::fs::remove_file(&file).ok();
-        }
+        let before_count = PasteboardContext::temp_files_count();
+        autoreleasepool(|_| {
+            context
+                .set_clipboard_item(context.tx_handle.as_ref().unwrap(), 9, 7)
+                .unwrap();
+        });
+
+        assert!(has_rustdesk_file_url_owner());
+        assert!(
+            rx.try_recv().is_err(),
+            "ownership check must not invoke lazy file-url provider"
+        );
+        assert_eq!(PasteboardContext::temp_files_count(), before_count);
+
+        let url = unsafe { pasteboard.stringForType(NSPasteboardTypeFileURL) }
+            .expect("external read should resolve lazy file URL")
+            .to_string();
+        let task_info = rx
+            .try_recv()
+            .expect("external read should notify provider channel")
+            .expect("provider should create placeholder file");
+        let _guard = TempFileGuard(task_info.source_path.clone());
+
+        assert!(url.ends_with(&task_info.source_path));
+        assert!(Path::new(&task_info.source_path).exists());
     }
 }
