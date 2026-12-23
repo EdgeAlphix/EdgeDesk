@@ -275,6 +275,10 @@ data = data.replace('Depends: libgtk-', 'Depends: libc6 (>= 2.31), libgtk-')
 for old, new in [('usr/share/rustdesk', 'usr/share/edgedesk'), ('usr/bin/rustdesk', 'usr/bin/edgedesk'), ('etc/rustdesk', 'etc/edgedesk'), ('pam.d/rustdesk', 'pam.d/edgedesk'), ('apps/rustdesk', 'apps/edgedesk'), ('applications/rustdesk', 'applications/edgedesk'), ('res/rustdesk.', 'res/edgedesk.'), ('res/rustdesk-link.', 'res/edgedesk-link.')]:
     data = data.replace(old, new)
 p.write_text(data)
+# Match the private library directory used by RPM and Arch packages.
+for path in (root / 'build.py', root / 'libs/scrap/src/common/drmtap_dl.rs'):
+    if path.exists():
+        path.write_text(path.read_text().replace('/usr/lib/rustdesk', '/usr/lib/edgedesk'))
 p = root / 'flatpak/rustdesk.json'
 data = p.read_text().replace('"command": "rustdesk"', '"command": "edgedesk"').replace('"rustdesk.desktop"', '"edgedesk.desktop"').replace('"rename-icon": "rustdesk"', '"rename-icon": "edgedesk"').replace('/app/share/rustdesk/rustdesk /app/bin/rustdesk', '/app/share/edgedesk/edgedesk /app/bin/edgedesk')
 p.write_text(data)

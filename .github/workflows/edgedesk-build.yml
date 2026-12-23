@@ -137,7 +137,7 @@ jobs:
         EDGEDESK_DOWNLOAD_TOKEN: ${{ github.token }}
     - name: Install flutter
       id: flutter
-      uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
+      uses: subosito/flutter-action@dce6fd18e4e2f1f9160041ef1d1949010143672a
       with:
         channel: stable
         flutter-version: ${{ matrix.job.arch == 'aarch64' && env.FLUTTER_WINDOWS_ARM_VERSION || env.FLUTTER_VERSION }}
@@ -519,7 +519,7 @@ jobs:
           arch: x86_64
           vcpkg-triplet: x64-osx
         - target: aarch64-apple-darwin
-          os: macos-15
+          os: macos-latest
           extra-build-args: --screencapturekit
           arch: aarch64
           vcpkg-triplet: arm64-osx
@@ -568,13 +568,12 @@ jobs:
         EDGEDESK_DOWNLOAD_TOKEN: ${{ github.token }}
     - name: Install build runtime
       run: |
-        brew install llvm create-dmg
-        # pkg-config is handled in a separate step, because it may be already installed by `macos-latest`(14.7.1) runner
-        if command -v pkg-config &>/dev/null; then
-            echo "pkg-config is already installed"
-        else
-            brew install pkg-config
-        fi
+        clang_dir="$(dirname "$(xcrun --find clang)")/../lib"
+        test -f "$clang_dir/libclang.dylib"
+        echo "LIBCLANG_PATH=$clang_dir" >> "$GITHUB_ENV"
+        xcrun clang --version
+        brew install create-dmg
+        command -v pkg-config || brew install pkg-config
     - name: Install NASM
       run: |
         # Install NASM 2.16.x from official release.
@@ -1319,6 +1318,12 @@ jobs:
       with:
         name: bridge-artifact
         path: ./
+    - name: Build pinned libdrmtap on the native Linux runner
+      if: matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y meson ninja-build pkg-config rpm libdrm-dev libegl1-mesa-dev libgles2-mesa-dev
+        python3 -c 'import build; print(build.build_libdrmtap_so())'
     - uses: rustdesk-org/run-on-arch-action@d3fcfbb632b84cf7f6bc772bfaaa2c2f4f8789a8
       name: Build rustdesk
       id: vcpkg
@@ -1401,7 +1406,8 @@ jobs:
             export JOBS=""
           fi
           echo $JOBS
-          cargo build --locked --lib $JOBS --features hwcodec,flutter,unix-file-copy-paste --release
+          export DRMTAP_PREBUILT_DIR=/workspace/third_party/libdrmtap/build-pkg
+          cargo build --locked --lib $JOBS --features hwcodec,flutter,unix-file-copy-paste,drm,drm-wake --release
           rm -rf target/release/deps target/release/build
           rm -rf ~/.cargo
 
@@ -1502,6 +1508,15 @@ jobs:
           edgedesk-*.rpm
         if-no-files-found: error
       if: env.UPLOAD_ARTIFACT == 'true'
+    - name: Verify Linux DRM payloads
+      run: |
+        dpkg-deb -x rustdesk-*.deb "$RUNNER_TEMP/deb"
+        test -f "$RUNNER_TEMP/deb/usr/lib/edgedesk/libdrmtap.so.0"
+        grep -qF /usr/lib/edgedesk/libdrmtap.so.0 "$RUNNER_TEMP/deb/usr/share/edgedesk/lib/librustdesk.so"
+        for pkg in edgedesk-*.rpm; do
+          rpm -qlp "$pkg" > "$RUNNER_TEMP/files"
+          grep -Fx /usr/lib/edgedesk/libdrmtap.so.0 "$RUNNER_TEMP/files"
+        done
     - name: Upload deb
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: env.UPLOAD_ARTIFACT == 'true'
