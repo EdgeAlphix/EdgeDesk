@@ -145,7 +145,7 @@ jobs:
     - name: Force arm64 Dart SDK + engine
       if: ${{ matrix.job.arch == 'aarch64' }}
       run: |
-        $flutterRoot = "${{ steps.flutter.outputs['CACHE-PATH'] }}"
+        $flutterRoot = $env:FLUTTER_ROOT
         Write-Host "PROCESSOR_ARCHITECTURE=$env:PROCESSOR_ARCHITECTURE"
         Write-Host "Flutter root: $flutterRoot"
         Remove-Item -Force "$flutterRoot\bin\cache\engine-dart-sdk.stamp" -ErrorAction SilentlyContinue
@@ -174,7 +174,7 @@ jobs:
         flutter precache --windows
         python edgedesk/vcpkg.py download https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip windows-x64-release.zip ede341b0015c745ecc67a5de504e424258f65fd976ac482a094b4c7bbab15fbea9e5a2f51b0869c306ec28c46ae83f578764c721bd179899736fad41ef36ad70
         Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
-        mv -Force windows-x64-release/*  C:/hostedtoolcache/windows/flutter/stable-${{ env.FLUTTER_VERSION }}-x64/bin/cache/artifacts/engine/windows-x64-release/
+        Move-Item -Force windows-x64-release/* "$env:FLUTTER_ROOT/bin/cache/artifacts/engine/windows-x64-release/"
       env:
         EDGEDESK_DOWNLOAD_TOKEN: ${{ github.token }}
     - name: Patch flutter
